@@ -1,0 +1,242 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// User / Auth
+model User {
+  id        String     @id @default(cuid())
+  email     String     @unique
+  password  String
+  name      String
+  role      String     @default("user") // admin, editor, manager, user
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  assignments TeamAssignment[]
+}
+
+// Clients
+model Client {
+  id              String     @id @default(cuid())
+  name            String     @unique
+  email           String?
+  phone           String?
+  website         String?
+  status          String     @default("ACTIVE") // ACTIVE, INACTIVE, PROSPECT
+  billingAddress  String?
+  paymentTerms    String?     @default("Net 30")
+
+  // Metrics
+  ltv             Float      @default(0)
+  lifetimeSpend   Float      @default(0)
+  ytdSpend        Float      @default(0)
+  totalProjects   Int        @default(0)
+
+  // Relationships
+  lastContactDate DateTime?
+  nextTouchpoint  DateTime?
+  notes           String?
+
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  // Relations
+  projects        Project[]
+  invoices        Invoice[]
+  campaigns       Campaign[]
+
+  @@index([status])
+  @@index([ltv])
+}
+
+// Projects / Content Flow
+model Project {
+  id              String     @id @default(cuid())
+  title           String
+  description     String?
+  clientId        String
+  client          Client     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  status          String     @default("IDEATION")
+  deliverables    String?    // JSON: {"videoCount": 5, "specs": "1080p 30fps"}
+
+  // Dates
+  startDate       DateTime?
+  deadline        DateTime?
+  completionDate  DateTime?
+
+  // Budget & Cost
+  budget          Float      @default(0)
+  actualSpend     Float      @default(0)
+  margin          Float?     // Computed: (budget - actualSpend) / budget
+
+  // Resources
+  frameioLink     String?    // Video footage storage
+  assignedTeam    TeamAssignment[]
+
+  // Metrics
+  contentCount    Int        @default(0)
+  avgEngagement   Float      @default(0) // Computed from Content
+
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  // Relations
+  content         Content[]
+  invoices        Invoice[]
+
+  @@index([clientId])
+  @@index([status])
+  @@index([deadline])
+}
+
+// Content / Videos
+model Content {
+  id              String     @id @default(cuid())
+  projectId       String
+  project         Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  title           String
+  platform        String     // TikTok, Instagram, YouTube, etc.
+  description     String?
+
+  uploadDate      DateTime?
+  performanceStartDate DateTime?
+  performanceEndDate DateTime?
+
+  // Metrics
+  views           Int        @default(0)
+  likes           Int        @default(0)
+  comments        Int        @default(0)
+  shares          Int        @default(0)
+  watchTime       Float      @default(0) // Minutes
+  engagementRate  Float?     // Computed: (likes + comments + shares) / views
+
+  estimatedReach  Int        @default(0)
+  conversionEstimate Float?
+
+  // Metadata
+  videoUrl        String?
+  thumbnailUrl    String?
+  duration        Int?       // Seconds
+  creator         String?    // "Collin UGC" or client name
+
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  @@index([projectId])
+  @@index([platform])
+}
+
+// Team Management
+model TeamMember {
+  id              String     @id @default(cuid())
+  name            String     @unique
+  email           String     @unique
+  role            String     // Editor, Videographer, Manager, etc.
+  hourlyRate      Float?
+  salaryAnnual    Float?
+
+  status          String     @default("active") // active, inactive
+
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  assignments     TeamAssignment[]
+
+  @@index([role])
+}
+
+model TeamAssignment {
+  id              String     @id @default(cuid())
+  projectId       String
+  project         Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  memberId        String
+  member          TeamMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  userId          String?
+  user            User?      @relation(fields: [userId], references: [id])
+
+  hoursAllocated  Float      @default(0)
+  role            String     // Editor, Videographer, etc.
+  status          String     @default("assigned") // assigned, in-progress, complete
+
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  @@unique([projectId, memberId])
+  @@index([projectId])
+  @@index([memberId])
+}
+
+// Billing & Invoices
+model Invoice {
+  id              String     @id @default(cuid())
+  invoiceNumber   String     @unique
+  clientId        String
+  client          Client     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  projectId       String?
+  project         Project?   @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  amount          Float
+  status          String     @default("DRAFT") // DRAFT, SENT, PAID, OVERDUE
+
+  issueDate       DateTime   @default(now())
+  dueDate         DateTime
+  paidDate        DateTime?
+
+  paymentMethod   String?    // Card, Bank Transfer, Check
+  notes           String?
+
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  @@index([clientId])
+  @@index([status])
+  @@index([dueDate])
+}
+
+// Ad Campaigns
+model Campaign {
+  id              String     @id @default(cuid())
+  clientId        String
+  client          Client     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  name            String
+  platform        String     // Meta, TikTok, Google, etc.
+  status          String     @default("active") // active, paused, completed
+
+  startDate       DateTime
+  endDate         DateTime?
+
+  // Spend & Performance
+  spend           Float      @default(0)
+  impressions     Int        @default(0)
+  clicks          Int        @default(0)
+  conversions     Int        @default(0)
+
+  // Metrics
+  roas            Float?     // Revenue / Spend
+  costPerResult   Float?     // Spend / Conversions
+  ctr             Float?     // Clicks / Impressions
+  cpc             Float?     // Spend / Clicks
+
+  notes           String?
+
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  @@index([clientId])
+  @@index([platform])
+  @@index([status])
+}
